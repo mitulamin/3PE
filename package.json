@@ -1,0 +1,21 @@
+{
+  "name": "3pe-repo",
+  "private": true,
+  "version": "0.1.0",
+  "description": "3PE workspace: WebGPU third-person engine core and a greybox sandbox.",
+  "type": "module",
+  "packageManager": "pnpm@10.33.4",
+  "engines": {
+    "node": ">=22"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["esbuild"]
+  },
+  "scripts": {
+    "dev": "pnpm --filter 3pe build && pnpm --filter sandbox dev",
+    "build": "pnpm --filter 3pe build && pnpm --filter sandbox typecheck && pnpm --filter sandbox build",
+    "typecheck": "pnpm --filter 3pe build && pnpm --filter sandbox typecheck",
+    "test": "pnpm --filter 3pe test",
+    "preview": "pnpm --filter sandbox preview"
+  }
+}

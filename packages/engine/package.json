@@ -1,0 +1,25 @@
+{
+  "name": "3pe",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Modular third-person engine core for the browser. WebGPU, no game content.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.json && tsc -p tsconfig.test.json --noEmit && node --experimental-strip-types --test test/actions.test.ts test/locomotion.test.ts test/camera.test.ts test/math.test.ts"
+  },
+  "devDependencies": {
+    "@webgpu/types": "^0.1.64",
+    "typescript": "^5.7.3"
+  }
+}
