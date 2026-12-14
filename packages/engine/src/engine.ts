@@ -82,7 +82,7 @@ export class Engine {
       const loop = new GameLoop();
       const engine = new Engine(options, report, scene, input, camera, controller, renderer, loop, pawn);
       loop.start((dt, time) => engine.frame(dt, time));
-      report('WebGPU ready. Click the view to capture the mouse.');
+      report(`WebGPU ready on ${renderer.adapterLabel}. Click the view to capture the mouse.`);
       return engine;
     } catch (error) {
       renderer?.destroy();
