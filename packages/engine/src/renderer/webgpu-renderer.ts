@@ -1,6 +1,7 @@
 import { mat4Identity, mat4Multiply, mat4NormalFromScale, mat4ScaleTranslation } from '../math/mat4.js';
 import type { ControllerOptions } from '../physics/capsule-controller.js';
 import type { LoadedScene } from '../scene/load.js';
+import { describeAdapter, requestPresentableAdapter } from './adapter.js';
 import { createBoxMesh, createCapsuleMesh, createRampMesh, type MeshData } from './geometry.js';
 import { MESH_SHADER } from './shaders.js';
 
@@ -42,6 +43,7 @@ export class WebGpuRenderer {
   private readonly resizeObserver: ResizeObserver;
   private destroyed = false;
   private lost = false;
+  private lastProblem = '';
 
   private constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -49,6 +51,8 @@ export class WebGpuRenderer {
     private readonly context: GPUCanvasContext,
     private readonly pipeline: GPURenderPipeline,
     private readonly bindGroupLayout: GPUBindGroupLayout,
+    private readonly onError: (message: string) => void,
+    readonly adapterLabel: string,
     pawn: ControllerOptions,
     scene: LoadedScene,
   ) {
@@ -115,10 +119,10 @@ export class WebGpuRenderer {
   ): Promise<WebGpuRenderer | null> {
     const gpu = navigator.gpu;
     if (!gpu) return null;
-    const adapter =
-      (await gpu.requestAdapter({ powerPreference: 'high-performance' })) ??
-      (await gpu.requestAdapter());
-    if (!adapter) return null;
+    const chosen = await requestPresentableAdapter(gpu);
+    if (!chosen) return null;
+    const { adapter } = chosen;
+    const adapterLabel = describeAdapter(adapter.info, chosen.preference);
     const device = await adapter.requestDevice();
     const context = canvas.getContext('webgpu');
     if (!context) return null;
@@ -170,16 +174,26 @@ export class WebGpuRenderer {
       },
     });
 
-    const renderer = new WebGpuRenderer(canvas, device, context, pipeline, bindGroupLayout, pawn, scene);
+    const renderer = new WebGpuRenderer(
+      canvas,
+      device,
+      context,
+      pipeline,
+      bindGroupLayout,
+      onError,
+      adapterLabel,
+      pawn,
+      scene,
+    );
     device.lost.then((info) => {
       if (renderer.destroyed) return;
       renderer.lost = true;
-      onError(`WebGPU device was lost (${info.reason}). Reload the page.`);
+      renderer.reportProblem(`WebGPU device was lost (${info.reason}). Reload the page.`);
     });
-    device.addEventListener('uncapturederror', (event) => {
+    device.onuncapturederror = (event) => {
       if (renderer.destroyed) return;
-      onError(event.error.message);
-    });
+      renderer.reportProblem(event.error.message);
+    };
     return renderer;
   }
 
@@ -214,11 +228,19 @@ export class WebGpuRenderer {
 
     const view = this.depthView;
     if (!view) return;
+    const color = this.context.getCurrentTexture();
+    const depth = this.depth;
+    if (!depth || depth.width !== color.width || depth.height !== color.height) {
+      this.reportProblem(
+        `Depth buffer is ${depth ? `${depth.width}x${depth.height}` : 'missing'} but the canvas texture is ${color.width}x${color.height}.`,
+      );
+      return;
+    }
     const encoder = this.device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
-          view: this.context.getCurrentTexture().createView(),
+          view: color.createView(),
           loadOp: 'clear',
           storeOp: 'store',
           clearValue: { r: 0.12, g: 0.14, b: 0.17, a: 1 },
@@ -247,7 +269,33 @@ export class WebGpuRenderer {
       pass.drawIndexed(item.mesh.indexCount);
     }
     pass.end();
-    this.device.queue.submit([encoder.finish()]);
+    this.submit(encoder.finish());
+  }
+
+  private submit(command: GPUCommandBuffer): void {
+    // Pop immediately. The promises can resolve in either order, so keep each result with its call.
+    this.device.pushErrorScope('internal');
+    this.device.pushErrorScope('validation');
+    this.device.queue.submit([command]);
+    const validation = this.device.popErrorScope();
+    const internal = this.device.popErrorScope();
+    void Promise.all([validation, internal]).then(
+      ([validationError, internalError]) => {
+        const error = validationError ?? internalError;
+        if (!error || this.destroyed) return;
+        this.reportProblem(error.message);
+      },
+      () => {
+        // The device is already lost. device.lost reports that.
+      },
+    );
+  }
+
+  private reportProblem(message: string): void {
+    const text = `${this.adapterLabel}: ${message}`;
+    if (text === this.lastProblem) return;
+    this.lastProblem = text;
+    this.onError(text);
   }
 
   destroy(): void {
